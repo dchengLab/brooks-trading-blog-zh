@@ -2,7 +2,7 @@
  {
   "date": "2026-11-24",
   "weekday": "周二",
-  "title_zh": "交易更新：2026年11月24日周二",
+  "title_zh": "E-mini 空头想要低点 1 做空",
   "subtitle_zh": "E-mini 空头想要低点 1 做空",
   "url": "https://www.brookstradingcourse.com/analysis/e-mini-bears-want-low-1-short/",
   "sections": [
@@ -55,12 +55,13 @@
     "alt": "SP500 E-mini 5 Min- Failed Bull Breakout to Endless Pullback Trading Range - November 23, 2026",
     "heading": "Yesterday’s E-mini setups"
    }
-  ]
+  ],
+  "title_en": "E-mini Bears Want Low 1 Short"
  },
  {
   "date": "2026-11-23",
   "weekday": "周一",
-  "title_zh": "交易更新：2026年11月23日周一",
+  "title_zh": "E-mini 多头在 7000 重要整数关口",
   "subtitle_zh": "E-mini 在 7,000 整数关口迎来买家",
   "url": "https://www.brookstradingcourse.com/analysis/e-mini-buyers-at-7000-major-round-number/",
   "sections": [
@@ -115,12 +116,13 @@
     "alt": "SP500 E-mini 5 Min- Spike & Channel Bear Trend Day - November 20, 2026",
     "heading": "Friday’s E-mini setups"
    }
-  ]
+  ],
+  "title_en": "E-mini Buyers at 7,000 Major Round Number"
  },
  {
   "date": "2026-11-20",
   "weekday": "周五",
-  "title_zh": "交易更新：2026年11月20日周五",
+  "title_zh": "E-mini 测试 7000 重要整数关口",
   "subtitle_zh": "E-mini 测试 7,000 整数关口",
   "url": "https://www.brookstradingcourse.com/analysis/e-mini-testing-7000-major-round-number/",
   "sections": [
@@ -169,12 +171,13 @@
     "alt": "P500 E-mini 5 Min- Spike & Channel Shrinking Bear Stairs Day",
     "heading": "Yesterday’s E-mini setups"
    }
-  ]
+  ],
+  "title_en": "E-mini Testing 7,000 Major Round Number"
  },
  {
   "date": "2026-11-19",
   "weekday": "周四",
-  "title_zh": "交易更新：2026年11月19日周四",
+  "title_zh": "E-mini 空头测试 7300 整数关口",
   "subtitle_zh": "E-mini 空头测试 7,300 整数关口",
   "url": "https://www.brookstradingcourse.com/analysis/e-mini-bears-testing-7300-round-number/",
   "sections": [
@@ -231,6 +234,7 @@
     "alt": "SP500 E-mini 5 Min- Trading Range Day",
     "heading": "Yesterday’s E-mini setups"
    }
-  ]
+  ],
+  "title_en": "E-mini Bears Testing 7,300 Round Number"
  }
 ]
