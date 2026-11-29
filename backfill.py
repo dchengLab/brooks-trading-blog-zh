@@ -28,8 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from updater import (  # noqa: E402
-    MONTHS, WEEKDAYS, extract_images, extract_text, fetch, find_updates,
-    split_sections, translate_paras,
+    MONTHS, WEEKDAYS, extract_images, extract_text, extract_title, fetch,
+    find_updates, split_sections, translate_paras,
 )
 from build import build  # noqa: E402
 
@@ -85,12 +85,16 @@ def translate_one(u):
     for s in sections_en:
         zh_paras = translate_paras(s["paras"])
         sections.append({"h_zh": s["h_zh"], "paras": zh_paras})
+    title_en = extract_title(page)
+    try:
+        title_zh = translate_paras([title_en])[0] if title_en else ""
+    except Exception:  # noqa: BLE001 - keep the English title, retry later
+        title_zh = title_en
     return {
         "date": u["date"],
         "weekday": WEEKDAYS.get(u["weekday_en"], ""),
-        "title_zh": "交易更新：%s年%s月%s日%s" % (
-            u["date"][:4], int(u["date"][5:7]), int(u["date"][8:10]),
-            WEEKDAYS.get(u["weekday_en"], "")),
+        "title_en": title_en,
+        "title_zh": title_zh,
         "subtitle_zh": "",
         "url": u["url"],
         "images": extract_images(page),

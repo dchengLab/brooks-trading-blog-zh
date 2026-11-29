@@ -32,6 +32,20 @@ def article_filename(a):
     return a["date"] + ".html"
 
 
+def display_title(a):
+    """Card / page title: date + translated original title.
+
+    Old articles whose title_zh is still the generated
+    "交易更新：..." form are shown as-is.
+    """
+    t = a.get("title_zh", "")
+    if not t or t.startswith("交易更新："):
+        return t
+    return "%d月%d日 %s · %s" % (
+        int(a["date"][5:7]), int(a["date"][8:10]),
+        a.get("weekday", ""), t)
+
+
 def zh_paras(section):
     """Return the section's paragraphs as Chinese strings only."""
     out = []
@@ -48,6 +62,7 @@ def strip_article(a):
     return {
         "date": a["date"],
         "weekday": a.get("weekday", ""),
+        "title_en": a.get("title_en", ""),
         "title_zh": a.get("title_zh", ""),
         "subtitle_zh": a.get("subtitle_zh", ""),
         "url": a.get("url", ""),
@@ -77,13 +92,11 @@ def build(articles, out_dir):
             if ps:
                 first_zh = ps[0]
         return (
-            '<a class="card" href="{fn}"><div class="date">{d} {w}</div>'
+            '<a class="card" href="{fn}">'
             "<h2>{t}</h2>"
             "<p class=\"ex\">{ex}</p></a>".format(
                 fn=article_filename(a),
-                d="%d月%d日" % (int(a["date"][5:7]), int(a["date"][8:10])),
-                w=esc(a.get("weekday", "")),
-                t=esc(a["title_zh"]), ex=esc(first_zh))
+                t=esc(display_title(a)), ex=esc(first_zh))
         )
 
     def month_label(ym):
@@ -173,7 +186,7 @@ def build(articles, out_dir):
             "<h1>Brooks 每日交易更新 · 中文整理</h1>"
             "</div></header><div class=\"wrap\">"
             "<a class=\"back\" href=\"{mfile}\">← 返回 {mlab}</a>"
-            "<article><div class=\"date\">{d} {w}</div>"
+            "<article>"
             "<h2 style=\"margin:6px 0\">{t}</h2>"
             "{top}"
             "{secs}"
@@ -182,7 +195,7 @@ def build(articles, out_dir):
             "<br>作者：Al Brooks / Brooks Trading Course</div>"
             "</article></div><footer>原文：brookstradingcourse.com · 仅供个人学习</footer>"
             "</body></html>".format(
-                t=esc(a["title_zh"]), d=a["date"], w=esc(a.get("weekday", "")),
+                t=esc(display_title(a)),
                 top=top_html, secs="\n".join(secs),
                 setup=setup_html, other=other_html, url=esc(a["url"]),
                 mfile=month_file(a["date"][:7]), mlab=month_label(a["date"][:7]))

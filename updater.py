@@ -117,6 +117,19 @@ def extract_images(page_html):
     return images
 
 
+def extract_title(page_html):
+    """Original article title, from <h1> (fallback: <title> minus suffix)."""
+    m = re.search(r"<h1[^>]*>(.*?)</h1>", page_html, re.S)
+    if m:
+        t = _html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+        if t:
+            return t
+    m = re.search(r"<title>(.*?)</title>", page_html, re.S)
+    if m:
+        return _html.unescape(m.group(1)).split("|")[0].strip()
+    return ""
+
+
 def extract_text(page_html):
     body = entry_body(page_html)
     body = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.S)
@@ -247,12 +260,16 @@ def main():
         except Exception as e:  # noqa: BLE001 - skip, retry next run
             print("  translate failed:", e, flush=True)
             continue
+        title_en = extract_title(page)
+        try:
+            title_zh = translate_paras([title_en])[0] if title_en else ""
+        except Exception:  # noqa: BLE001 - keep the English title, retry later
+            title_zh = title_en
         articles.append({
             "date": u["date"],
             "weekday": WEEKDAYS.get(u["weekday_en"], ""),
-            "title_zh": "交易更新：%s年%s月%s日%s" % (
-                u["date"][:4], int(u["date"][5:7]), int(u["date"][8:10]),
-                WEEKDAYS.get(u["weekday_en"], "")),
+            "title_en": title_en,
+            "title_zh": title_zh,
             "subtitle_zh": "",
             "url": u["url"],
             "images": extract_images(page),
