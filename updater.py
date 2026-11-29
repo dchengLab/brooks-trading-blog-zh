@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""Daily updater for the Brooks blog translation site (runs in GitHub Actions).
+
+- Fetches https://www.brookstradingcourse.com/blog/analysis/
+- Finds Trading Update dates not yet in site/articles.json
+- Downloads each day's E-mini analysis article, extracts the text,
+  translates it with deep-translator (Google, no key) + Brooks glossary
+  post-processing, appends to articles.json and rebuilds the site.
+  Only the Chinese translation is stored (no English original).
+- Idempotent: safe to run every few hours.
+- Skips a run while backfill.py is running (backfill.running flag file),
+  so the two writers never clobber each other's articles.json.
+"""
+import html as _html
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+ARCHIVE_URL = "https://www.brookstradingcourse.com/blog/analysis/"
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+WEEKDAYS = {"Monday": "周一", "Tuesday": "周二", "Wednesday": "周三",
+            "Thursday": "周四", "Friday": "周五", "Saturday": "周六", "Sunday": "周日"}
+MONTHS = {"January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
+          "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12}
+
+# Frequent machine-translation mistakes -> Brooks terms
+GLOSSARY_FIX = [
+    ("牛市酒吧", "阳线"), ("熊市酒吧", "阴线"),
+    ("牛栏", "阳线"), ("熊栏", "阴线"),
+    ("公牛", "多头"), ("母熊", "空头"),
+    ("第二条腿", "第二波"), ("第一条腿", "第一波"),
+    ("销售真空", "抛售真空"), ("出售真空", "抛售真空"),
+    ("交易范围", "交易区间"),
+]
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode("utf-8", errors="ignore")
+
+
+def extract_text(page_html):
+    m = re.search(
+        r'<div[^>]*class="[^"]*(entry-content|post-content|article-content)[^"]*"[^>]*>(.*?)</div>\s*<footer',
+        page_html, re.S)
+    if not m:
+        m = re.search(r"<article[^>]*>(.*?)</article>", page_html, re.S)
+    body = m.group(2) if m and m.lastindex and m.lastindex >= 2 else (m.group(1) if m else "")
+    body = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.S)
+    body = re.sub(r"<[^>]+>", "\n", body)
+    body = _html.unescape(body)
+    return [l.strip() for l in body.split("\n") if l.strip()]
+
+
+def translate_paras(paras_en):
+    """Translate a section's paragraphs to Chinese.
+
+    Batch first (one request per section instead of one per paragraph:
+    the free Google endpoint rate-limits per request, and per-paragraph
+    calls get throttled hard on a shared egress IP). Retries use growing
+    backoff. If translation still fails, raise: the caller skips the
+    article so it is retried on a later run. Never silently keep the
+    English original as the "translation".
+    """
+    from deep_translator import GoogleTranslator
+    tr = GoogleTranslator(source="en", target="zh-CN")
+    out = None
+    for attempt in range(5):
+        try:
+            out = tr.translate_batch(paras_en)
+            break
+        except Exception as e:  # noqa: BLE001
+            print("translate batch retry %d: %s" % (attempt, e), flush=True)
+            time.sleep(10 * (attempt + 1))
+    if not out or len(out) != len(paras_en):
+        out = []
+        for p in paras_en:
+            zh = None
+            for attempt in range(5):
+                try:
+                    zh = tr.translate(p)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    print("translate retry %d: %s" % (attempt, e), flush=True)
+                    time.sleep(10 * (attempt + 1))
+            if zh is None:
+                raise RuntimeError("translation failed after retries")
+            out.append(zh)
+            time.sleep(1.5)
+    fixed = []
+    for zh in out:
+        for bad, good in GLOSSARY_FIX:
+            zh = zh.replace(bad, good)
+        fixed.append(zh)
+    return fixed
+
+
+def split_sections(lines):
+    """Split article lines into the two standard sections."""
+    sections = []
+    cur = None
+    for line in lines:
+        low = line.lower()
+        if low.startswith("e-mini daily chart"):
+            cur = {"h_en": "E-mini daily chart", "h_zh": "E-mini 日线图", "paras": []}
+            sections.append(cur)
+            continue
+        if low.startswith("e-mini 5-minute chart"):
+            cur = {"h_en": "E-mini 5-minute chart and what to expect today",
+                   "h_zh": "E-mini 5 分钟图及今日展望", "paras": []}
+            sections.append(cur)
+            continue
+        if low.startswith(("yesterday", "e-mini end of day", "trading room",
+                           "charts use", "trustpilot", "see the", "weekly update")):
+            cur = None
+            continue
+        if cur is not None and line and not line.startswith("Trading Update:"):
+            cur["paras"].append(line)
+    return [s for s in sections if s["paras"]]
+
+
+def find_updates(archive_html):
+    """Return [{date, weekday_en, url}] for Trading Update days."""
+    found = []
+    for m in re.finditer(
+            r"Trading Update: (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) "
+            r"(January|February|March|April|May|June|July|August|September|October|November|December) "
+            r"(\d+), (\d{4})", archive_html):
+        wd, mon, day, year = m.groups()
+        date = "%04d-%02d-%02d" % (int(year), MONTHS[mon], int(day))
+        window = archive_html[max(0, m.start() - 4000):m.start()]
+        links = re.findall(r'href="(https://www\.brookstradingcourse\.com/analysis/[^"#]+/)"', window)
+        if not links:
+            continue
+        found.append({"date": date, "weekday_en": wd, "url": links[-1]})
+    return found
+
+
+def main():
+    from build import build
+    if os.path.exists(os.path.join(HERE, "backfill.running")):
+        print("backfill running, skip this run", flush=True)
+        return
+    site_dir = os.path.join(HERE, "site")
+    data_path = os.path.join(HERE, "data", "articles.json")
+    articles = []
+    if os.path.exists(data_path):
+        articles = json.load(open(data_path, encoding="utf-8"))
+    have = {a["date"] for a in articles}
+    print("have", len(articles), "articles", flush=True)
+    archive = fetch(ARCHIVE_URL)
+    updates = find_updates(archive)
+    print("found updates:", [(u["date"], u["url"]) for u in updates], flush=True)
+    added = 0
+    for u in sorted(updates, key=lambda x: x["date"]):
+        if u["date"] in have:
+            continue
+        print("new:", u["date"], u["url"], flush=True)
+        try:
+            page = fetch(u["url"])
+            lines = extract_text(page)
+            sections_en = split_sections(lines)
+        except Exception as e:  # noqa: BLE001 - skip, retry next run
+            print("  fetch failed:", e, flush=True)
+            continue
+        if not sections_en:
+            print("  no sections, skip", flush=True)
+            continue
+        sections = []
+        try:
+            for s in sections_en:
+                zh_paras = translate_paras(s["paras"])
+                sections.append({"h_zh": s["h_zh"], "paras": zh_paras})
+        except Exception as e:  # noqa: BLE001 - skip, retry next run
+            print("  translate failed:", e, flush=True)
+            continue
+        articles.append({
+            "date": u["date"],
+            "weekday": WEEKDAYS.get(u["weekday_en"], ""),
+            "title_zh": "交易更新：%s年%s月%s日%s" % (
+                u["date"][:4], int(u["date"][5:7]), int(u["date"][8:10]),
+                WEEKDAYS.get(u["weekday_en"], "")),
+            "subtitle_zh": "",
+            "url": u["url"],
+            "sections": sections,
+        })
+        added += 1
+        have.add(u["date"])
+    if added:
+        build(articles, site_dir)
+        print("added", added, "articles, site rebuilt", flush=True)
+    else:
+        print("nothing new", flush=True)
+
+
+if __name__ == "__main__":
+    main()
