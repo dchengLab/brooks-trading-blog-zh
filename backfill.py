@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from updater import (  # noqa: E402
-    MONTHS, WEEKDAYS, extract_text, fetch, find_updates,
+    MONTHS, WEEKDAYS, extract_images, extract_text, fetch, find_updates,
     split_sections, translate_paras,
 )
 from build import build  # noqa: E402
@@ -93,6 +93,7 @@ def translate_one(u):
             WEEKDAYS.get(u["weekday_en"], "")),
         "subtitle_zh": "",
         "url": u["url"],
+        "images": extract_images(page),
         "sections": sections,
     }
 

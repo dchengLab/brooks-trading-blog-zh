@@ -46,13 +46,79 @@ def fetch(url):
         return r.read().decode("utf-8", errors="ignore")
 
 
-def extract_text(page_html):
+def entry_body(page_html):
+    """Raw HTML of the article body (entry-content div), or ''."""
     m = re.search(
         r'<div[^>]*class="[^"]*(entry-content|post-content|article-content)[^"]*"[^>]*>(.*?)</div>\s*<footer',
         page_html, re.S)
     if not m:
         m = re.search(r"<article[^>]*>(.*?)</article>", page_html, re.S)
-    body = m.group(2) if m and m.lastindex and m.lastindex >= 2 else (m.group(1) if m else "")
+    if not m:
+        return ""
+    return m.group(2) if m.lastindex and m.lastindex >= 2 else m.group(1)
+
+
+def full_size_url(src, srcset):
+    """Largest srcset URL, else src with the -WxH thumbnail suffix stripped."""
+    best = ""
+    best_w = 0
+    if srcset:
+        for part in srcset.split(","):
+            bits = part.strip().split()
+            if len(bits) == 2 and bits[1].endswith("w"):
+                try:
+                    w = int(bits[1][:-1])
+                except ValueError:
+                    continue
+                if w > best_w:
+                    best_w, best = w, bits[0]
+    if best:
+        return best
+    return re.sub(r"-\d+x\d+(\.[a-zA-Z]+)$", r"\1", src or "")
+
+
+def extract_images(page_html):
+    """Chart images of the article, hotlinked to the original site.
+
+    Walks the entry body in order, tracking the current heading. Only
+    the two E-mini chart images are kept: today's 5-min chart (under
+    "Summary of today's ...") and yesterday's setups chart (under
+    "... E-mini setups"). The end-of-day video thumbnail and any
+    non-chart images (flags, calendar, disclosures) are skipped.
+    Images are NOT downloaded: the returned src is the original
+    brookstradingcourse.com URL (full size), so the site stays small
+    and the charts always come from the source. Returns a list of
+    {"src", "alt", "heading"} in page order.
+    """
+    body = entry_body(page_html)
+    images = []
+    heading = ""
+    for m in re.finditer(r"<h[23][^>]*>(.*?)</h[23]>|<img[^>]*>", body, re.S):
+        tag = m.group(0)
+        if tag.startswith("<h"):
+            heading = _html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+            continue
+        cls = re.search(r'class="([^"]*)"', tag)
+        if not cls or "wp-image" not in cls.group(1):
+            continue
+        src_m = re.search(r'src="([^"]+)"', tag)
+        alt_m = re.search(r'alt="([^"]*)"', tag)
+        ss_m = re.search(r'srcset="([^"]+)"', tag)
+        src = src_m.group(1) if src_m else ""
+        alt = _html.unescape(alt_m.group(1)) if alt_m else ""
+        if ("YouTube Thumbnail" in alt or "EOD Review" in alt
+                or "End-of-Day-Review" in src or "EOD-Review" in src
+                or "video review" in heading.lower()):
+            continue
+        if not src.startswith("https://www.brookstradingcourse.com/"):
+            continue
+        images.append({"src": full_size_url(src, ss_m.group(1) if ss_m else ""),
+                       "alt": alt, "heading": heading})
+    return images
+
+
+def extract_text(page_html):
+    body = entry_body(page_html)
     body = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.S)
     body = re.sub(r"<[^>]+>", "\n", body)
     body = _html.unescape(body)
@@ -189,6 +255,7 @@ def main():
                 WEEKDAYS.get(u["weekday_en"], "")),
             "subtitle_zh": "",
             "url": u["url"],
+            "images": extract_images(page),
             "sections": sections,
         })
         added += 1
