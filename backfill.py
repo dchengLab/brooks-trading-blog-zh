@@ -119,8 +119,20 @@ def main():
 
     open(FLAG, "w").write("running\n")
     try:
-        missing = collect_missing(args.year, have, args.max_pages)
-        print("missing in %d: %d" % (args.year, len(missing)), flush=True)
+        saved_list = os.path.join(HERE, "missing2026.json")
+        if os.path.exists(saved_list):
+            # Saved archive walk: reuse it instead of re-walking ~58
+            # archive pages on every chunk run. Filter by what is done.
+            saved = json.load(open(saved_list, encoding="utf-8"))
+            missing = [u for u in saved
+                       if u["date"][:4] == str(args.year)
+                       and u["date"] not in have]
+            missing.sort(key=lambda u: u["date"])
+            print("missing in %d (from saved list): %d"
+                  % (args.year, len(missing)), flush=True)
+        else:
+            missing = collect_missing(args.year, have, args.max_pages)
+            print("missing in %d: %d" % (args.year, len(missing)), flush=True)
         if args.limit:
             missing = missing[:args.limit]
             print("limit: first %d" % len(missing), flush=True)

@@ -151,13 +151,21 @@ def translate_paras(paras_en):
     from deep_translator import GoogleTranslator
     tr = GoogleTranslator(source="en", target="zh-CN")
     out = None
+    last_err = None
     for attempt in range(5):
         try:
             out = tr.translate_batch(paras_en)
             break
         except Exception as e:  # noqa: BLE001
+            last_err = e
             print("translate batch retry %d: %s" % (attempt, e), flush=True)
             time.sleep(10 * (attempt + 1))
+    if (not out or len(out) != len(paras_en)) and last_err is not None \
+            and "too many requests" in str(last_err).lower():
+        # Rate-limited, not a bad batch: per-paragraph retries would each
+        # hit the same 429 and burn minutes per paragraph. Fail fast so
+        # the caller skips this article and a later run retries it.
+        raise RuntimeError("translation rate-limited (429), fail fast")
     if not out or len(out) != len(paras_en):
         out = []
         for p in paras_en:
