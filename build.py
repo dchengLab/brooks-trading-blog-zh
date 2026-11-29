@@ -36,13 +36,15 @@ def display_title(a):
     """Card / page title: date + translated original title.
 
     Old articles whose title_zh is still the generated
-    "交易更新：..." form are shown as-is.
+    "交易更新：..." form are shown as-is. Weekend reports get a
+    【周末】 prefix so they stand apart from the daily updates.
     """
     t = a.get("title_zh", "")
+    prefix = "【周末】" if a.get("kind") == "weekend" else ""
     if not t or t.startswith("交易更新："):
-        return t
-    return "%d月%d日 %s · %s" % (
-        int(a["date"][5:7]), int(a["date"][8:10]),
+        return prefix + t
+    return "%s%d月%d日 %s · %s" % (
+        prefix, int(a["date"][5:7]), int(a["date"][8:10]),
         a.get("weekday", ""), t)
 
 
@@ -62,6 +64,7 @@ def strip_article(a):
     return {
         "date": a["date"],
         "weekday": a.get("weekday", ""),
+        "kind": a.get("kind", ""),
         "title_en": a.get("title_en", ""),
         "title_zh": a.get("title_zh", ""),
         "subtitle_zh": a.get("subtitle_zh", ""),
@@ -112,8 +115,8 @@ def build(articles, out_dir):
             "<title>" + title + "</title>"
             "<link rel=\"stylesheet\" href=\"style.css\"></head><body>"
             "<header><div class=\"wrap\" style=\"padding:0\">"
-            "<h1>Brooks 每日交易更新 · 中文整理</h1>"
-            "<p>Brooks Trading Course 每日博客 · 整理翻译 · 每天更新</p>"
+            "<h1>Brooks 交易分析 · 中文整理</h1>"
+            "<p>Brooks Trading Course 交易分析 · 整理翻译 · 每天更新</p>"
             "</div></header><div class=\"wrap\">" + body +
             "</div><footer>原文：brookstradingcourse.com · 仅供个人学习</footer>"
             "</body></html>"
@@ -131,7 +134,7 @@ def build(articles, out_dir):
             '<h2 class="month" id="ym-{ym}">{lab} '
             '<span class="count">{n} 篇</span></h2>'.format(
                 ym=ym, lab=month_label(ym), n=len(months[ym])) + "\n" + cards)
-    index = page_shell("Brooks 每日交易更新 · 中文整理",
+    index = page_shell("Brooks 交易分析 · 中文整理",
                        "<div class=\"note\">" + NOTE + "</div>" + nav +
                        "\n".join(sections_html))
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
@@ -157,20 +160,37 @@ def build(articles, out_dir):
     # article pages (Chinese only)
     for a in articles:
         secs = []
+        imgs = a.get("images") or []
+        used = set()
         for s in a["sections"]:
             paras_zh = "".join(
                 "<p class=\"zh\">" + esc(zh) + "</p>" for zh in zh_paras(s))
-            secs.append(
+            sec_html = (
                 "<h2 class=\"sec\">{zh}</h2>{zhp}".format(
                     zh=esc(s["h_zh"]), zhp=paras_zh)
             )
+            # Weekend reports: each chart image belongs to its section
+            # (weekly chart after the weekly section, daily chart after
+            # the daily section). Match by heading keyword.
+            hzh = s["h_zh"]
+            for idx, im in enumerate(imgs):
+                if idx in used:
+                    continue
+                hd = (im.get("heading") or "").lower()
+                if ("weekly" in hd and "周线" in hzh) or \
+                        ("daily" in hd and "日线" in hzh) or \
+                        ("monthly" in hd and "月线" in hzh):
+                    sec_html += figure_html(im)
+                    used.add(idx)
+            secs.append(sec_html)
         # Images: today's 5-min chart (Summary heading) goes right after
         # the title, before the text; the setups chart goes after the
         # text under a Chinese heading. Anything else goes at the end.
-        imgs = a.get("images") or []
-        top_imgs = [i for i in imgs if "summary" in (i.get("heading") or "").lower()]
-        setup_imgs = [i for i in imgs if "setup" in (i.get("heading") or "").lower()]
-        other_imgs = [i for i in imgs if i not in top_imgs and i not in setup_imgs]
+        # (Images already placed after a weekend section are excluded.)
+        rest = [i for idx, i in enumerate(imgs) if idx not in used]
+        top_imgs = [i for i in rest if "summary" in (i.get("heading") or "").lower()]
+        setup_imgs = [i for i in rest if "setup" in (i.get("heading") or "").lower()]
+        other_imgs = [i for i in rest if i not in top_imgs and i not in setup_imgs]
         top_html = "".join(figure_html(i) for i in top_imgs)
         setup_html = ""
         if setup_imgs:
@@ -183,7 +203,7 @@ def build(articles, out_dir):
             "<title>{t} · Brooks 中文整理</title>"
             "<link rel=\"stylesheet\" href=\"style.css\"></head><body>"
             "<header><div class=\"wrap\" style=\"padding:0\">"
-            "<h1>Brooks 每日交易更新 · 中文整理</h1>"
+            "<h1>Brooks 交易分析 · 中文整理</h1>"
             "</div></header><div class=\"wrap\">"
             "<a class=\"back\" href=\"{mfile}\">← 返回 {mlab}</a>"
             "<article>"

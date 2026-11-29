@@ -133,7 +133,11 @@ def extract_title(page_html):
 def extract_text(page_html):
     body = entry_body(page_html)
     body = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.S)
-    body = re.sub(r"<[^>]+>", "\n", body)
+    # Block tags become line breaks; inline tags (<em>, <a>, <strong>...)
+    # are removed without a break, so a heading or bullet that contains
+    # inline markup stays one line instead of fragmenting at every link.
+    body = re.sub(r"</?(p|div|h[1-6]|li|ul|ol|tr|table|br|hr)[^>]*>", "\n", body)
+    body = re.sub(r"<[^>]+>", "", body)
     body = _html.unescape(body)
     return [l.strip() for l in body.split("\n") if l.strip()]
 
@@ -190,7 +194,12 @@ def translate_paras(paras_en):
 
 
 def split_sections(lines):
-    """Split article lines into the two standard sections."""
+    """Split article lines into the two standard sections.
+
+    Daily articles: "E-mini daily chart" / "E-mini 5-minute chart".
+    Weekend reports: "The Weekly S&P 500 E-mini chart" /
+    "The Daily S&P 500 E-mini chart".
+    """
     sections = []
     cur = None
     for line in lines:
@@ -202,6 +211,20 @@ def split_sections(lines):
         if low.startswith("e-mini 5-minute chart"):
             cur = {"h_en": "E-mini 5-minute chart and what to expect today",
                    "h_zh": "E-mini 5 分钟图及今日展望", "paras": []}
+            sections.append(cur)
+            continue
+        if "weekly" in low and "e-mini chart" in low:
+            cur = {"h_en": "The Weekly S&P 500 E-mini chart", "h_zh": "E-mini 周线图", "paras": []}
+            sections.append(cur)
+            continue
+        if "daily" in low and "e-mini chart" in low:
+            cur = {"h_en": "The Daily S&P 500 E-mini chart", "h_zh": "E-mini 日线图", "paras": []}
+            sections.append(cur)
+            continue
+        if "monthly" in low and "e-mini chart" in low:
+            # Some weekend reports lead with a monthly chart instead of
+            # the daily one (Monthly + Weekly instead of Weekly + Daily).
+            cur = {"h_en": "The Monthly E-mini chart", "h_zh": "E-mini 月线图", "paras": []}
             sections.append(cur)
             continue
         if low.startswith(("yesterday", "e-mini end of day", "trading room",
@@ -230,6 +253,35 @@ def find_updates(archive_html):
     return found
 
 
+def find_weekend_updates(archive_html):
+    """Return [{date, weekday_en, url}] for S&P 500 E-mini weekend reports.
+
+    Weekend reports share the same archive page but have no
+    "Trading Update:" line. They are the <article> entries whose
+    excerpt starts with "Market Overview: S&P 500 E-mini Futures".
+    Date comes from the entry's <time datetime>.
+    """
+    import datetime
+    found = []
+    for m in re.finditer(r'<article class="post-[^"]*"[^>]*>(.*?)</article>',
+                         archive_html, re.S):
+        block = m.group(1)
+        tm = re.search(r'datetime="(\d{4}-\d{2}-\d{2})', block)
+        lm = re.search(
+            r'<a class="entry-title-link"[^>]*href="(https://www\.brookstradingcourse\.com/analysis/[^"#]+/)"',
+            block)
+        if not tm or not lm:
+            continue
+        text = _html.unescape(re.sub(r"<[^>]+>", " ", block))
+        text = re.sub(r"\s+", " ", text)
+        if "Market Overview: S&P 500 E-mini Futures" not in text:
+            continue
+        date = tm.group(1)
+        wd = datetime.date.fromisoformat(date).strftime("%A")
+        found.append({"date": date, "weekday_en": wd, "url": lm.group(1)})
+    return found
+
+
 def main():
     from build import build
     if os.path.exists(os.path.join(HERE, "backfill.running")):
@@ -245,11 +297,14 @@ def main():
     archive = fetch(ARCHIVE_URL)
     updates = find_updates(archive)
     print("found updates:", [(u["date"], u["url"]) for u in updates], flush=True)
+    weekend = find_weekend_updates(archive)
+    print("found weekend:", [(u["date"], u["url"]) for u in weekend], flush=True)
     added = 0
-    for u in sorted(updates, key=lambda x: x["date"]):
+    for u, kind in ([(u, "") for u in sorted(updates, key=lambda x: x["date"])] +
+                    [(u, "weekend") for u in sorted(weekend, key=lambda x: x["date"])]):
         if u["date"] in have:
             continue
-        print("new:", u["date"], u["url"], flush=True)
+        print("new:", u["date"], kind or "daily", u["url"], flush=True)
         try:
             page = fetch(u["url"])
             lines = extract_text(page)
@@ -276,6 +331,7 @@ def main():
         articles.append({
             "date": u["date"],
             "weekday": WEEKDAYS.get(u["weekday_en"], ""),
+            "kind": kind,
             "title_en": title_en,
             "title_zh": title_zh,
             "subtitle_zh": "",
