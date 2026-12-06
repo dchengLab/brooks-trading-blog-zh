@@ -37,7 +37,45 @@ GLOSSARY_FIX = [
     ("第二条腿", "第二波"), ("第一条腿", "第一波"),
     ("销售真空", "抛售真空"), ("出售真空", "抛售真空"),
     ("交易范围", "交易区间"),
+    ("轮交易数量", "整数关口"), ("轮数", "整数关口"), ("轮次", "整数关口"), ("整数", "整数关口"),
+    ("牛市反转柱", "多头反转 K 线"), ("熊市反转柱", "空头反转 K 线"),
+    ("上涨反转柱", "多头反转 K 线"), ("下跌反转柱", "空头反转 K 线"),
+    ("牛市柱", "阳线"), ("熊市柱", "阴线"),
+    ("反转柱", "反转 K 线"), ("信号柱", "信号 K 线"), ("入场柱", "入场 K 线"),
 ]
+
+# Fallback engines (translators package, no key) tried in order when the
+# free Google endpoint is rate-limited, which happens on every GitHub
+# Actions run because the runners share egress IPs.
+FALLBACK_ENGINES = ["caiyun", "alibaba", "youdao", "sogou"]
+
+
+def _translate_fallback(paras_en):
+    import translators as ts
+    last = None
+    for eng in FALLBACK_ENGINES:
+        try:
+            out = []
+            for p in paras_en:
+                zh = None
+                for attempt in range(3):
+                    try:
+                        zh = ts.translate_text(p, translator=eng,
+                                               from_language="en", to_language="zh")
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        last = e
+                        time.sleep(3 * (attempt + 1))
+                if not zh:
+                    raise RuntimeError("%s failed: %s" % (eng, last))
+                out.append(zh)
+                time.sleep(0.8)
+            print("  translated with fallback engine:", eng, flush=True)
+            return out
+        except Exception as e:  # noqa: BLE001
+            last = e
+            print("  fallback engine %s failed: %s" % (eng, e), flush=True)
+    raise RuntimeError("all translation engines failed: %s" % last)
 
 
 def fetch(url):
@@ -156,7 +194,7 @@ def translate_paras(paras_en):
     tr = GoogleTranslator(source="en", target="zh-CN")
     out = None
     last_err = None
-    for attempt in range(5):
+    for attempt in range(2):
         try:
             out = tr.translate_batch(paras_en)
             break
@@ -169,7 +207,9 @@ def translate_paras(paras_en):
         # Rate-limited, not a bad batch: per-paragraph retries would each
         # hit the same 429 and burn minutes per paragraph. Fail fast so
         # the caller skips this article and a later run retries it.
-        raise RuntimeError("translation rate-limited (429), fail fast")
+        # Fall back to other free engines instead of skipping the article.
+        print("  google rate-limited, using fallback engines", flush=True)
+        out = _translate_fallback(paras_en)
     if not out or len(out) != len(paras_en):
         out = []
         for p in paras_en:
@@ -294,7 +334,13 @@ def main():
         articles = json.load(open(data_path, encoding="utf-8"))
     have = {a["date"] for a in articles}
     print("have", len(articles), "articles", flush=True)
+    # Page 1 only lists the latest ~5 posts; read page 2 as well so days
+    # missed by failed runs do not roll off before they are retried.
     archive = fetch(ARCHIVE_URL)
+    try:
+        archive += fetch(ARCHIVE_URL + "page/2/")
+    except Exception as e:  # noqa: BLE001
+        print("archive page 2 failed:", e, flush=True)
     updates = find_updates(archive)
     print("found updates:", [(u["date"], u["url"]) for u in updates], flush=True)
     weekend = find_weekend_updates(archive)
@@ -342,10 +388,17 @@ def main():
         added += 1
         have.add(u["date"])
     if added:
+        # Persist to data/articles.json (the source of truth build.py and the
+        # workflow's commit step read); otherwise new articles are lost.
+        with open(data_path, "w", encoding="utf-8") as f:
+            json.dump(articles, f, ensure_ascii=False, indent=1)
         build(articles, site_dir)
         print("added", added, "articles, site rebuilt", flush=True)
     else:
         print("nothing new", flush=True)
+    pending = sorted({u["date"] for u in updates + weekend} - have)
+    if pending:
+        print("::warning::untranslated articles still pending: %s" % ", ".join(pending), flush=True)
 
 
 if __name__ == "__main__":

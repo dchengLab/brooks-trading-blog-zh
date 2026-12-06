@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: pip install deep-translator
+        run: pip install deep-translator translators
       - name: Update articles (fetch + translate, skip on failure)
         run: python3 updater.py || true
       - name: Build site
